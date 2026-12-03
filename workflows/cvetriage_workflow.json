@@ -14,8 +14,8 @@
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.3,
       "position": [
-        -1328,
-        -1168
+        -1072,
+        -1248
       ],
       "id": "d9640086-a667-403b-a96b-3a5d238c86d0",
       "name": "CVETriage - Schedule"
@@ -27,27 +27,27 @@
       "type": "n8n-nodes-base.ssh",
       "typeVersion": 1,
       "position": [
-        -1072,
-        -1264
+        -880,
+        -1248
       ],
       "id": "2b192e88-7923-4f11-94c6-375a765768b4",
       "name": "CVETriage - Nmap Scan",
       "credentials": {
         "sshPassword": {
           "id": "ead40n1im1mGVoUd",
-          "name": "kaliai SSH Pass account"
+          "name": "CVETriage – Kali scanner (password)"
         }
       }
     },
     {
       "parameters": {
-        "jsCode": "// CVETriage - Parse XML\n// Parses Nmap XML into one item per open service with a known product/version.\n// Fails loudly if the Nmap scan itself failed, so a broken scan shows as a red\n// execution instead of flowing downstream as a fake \"service\".\nconst input = $input.first().json;\nconst stdout = input.stdout || '';\n\nif (input.code !== 0) {\n  throw new Error(`Nmap scan failed (exit code ${input.code}): ${(input.stderr || '').slice(0, 300)}`);\n}\n\nfunction extractAttr(tag, attr) {\n  const match = tag.match(new RegExp(`${attr}=\"([^\"]*)\"`));\n  return match ? match[1] : '';\n}\n\nconst results = [];\nconst hostBlocks = stdout.match(/<host[\\s\\S]*?<\\/host>/g) || [];\n\nfor (const hostBlock of hostBlocks) {\n  if (!hostBlock.includes('state=\"up\"')) continue;\n\n  const addrMatch = hostBlock.match(/<address addr=\"([^\"]+)\" addrtype=\"ipv4\"/);\n  const ip = addrMatch ? addrMatch[1] : 'unknown';\n\n  const hostnameMatch = hostBlock.match(/<hostname name=\"([^\"]+)\"/);\n  const hostname = hostnameMatch ? hostnameMatch[1] : '';\n\n  const portBlocks = hostBlock.match(/<port[\\s\\S]*?<\\/port>/g) || [];\n\n  for (const portBlock of portBlocks) {\n    if (!portBlock.includes('state=\"open\"')) continue;\n\n    const protocol  = extractAttr(portBlock, 'protocol');\n    const portid    = extractAttr(portBlock, 'portid');\n    const service   = extractAttr(portBlock, 'name');\n    const product   = extractAttr(portBlock, 'product');\n    const version   = extractAttr(portBlock, 'version');\n    const extrainfo = extractAttr(portBlock, 'extrainfo');\n    const cpe       = (portBlock.match(/<cpe>(.*?)<\\/cpe>/) || [])[1] || '';\n    const nvdKeyword = [product, version].filter(Boolean).join(' ').trim() || service;\n    // Skip services missing a product or a version: NVD keyword search needs both\n    // to return relevant CVEs (a bare \"nginx\" matched 497 CVEs back to 2009)\n    if (!product || !version) continue;\n    results.push({\n      json: {\n        ip,\n        hostname,\n        protocol,\n        port:      parseInt(portid, 10),\n        service,\n        product,\n        version,\n        extrainfo,\n        cpe,\n        nvdKeyword,\n        serviceId: `${ip}:${portid}/${protocol}`,\n        scannedAt: new Date().toISOString(),\n      }\n    });\n  }\n}\n\n// No services worth looking up: send nothing downstream (no NVD lookup, no AI triage).\nreturn results;"
+        "jsCode": "// CVETriage - Parse XML\n// Parses Nmap XML into one item per open service with a known product/version,\n// and builds the NVD lookup for it:\n//   1. CPE match (preferred): NVD applies each CVE's affected-version ranges, so\n//      only CVEs that really affect this version come back (cpeName + isVulnerable).\n//   2. Keyword match (fallback): used only when no trustworthy CPE can be built.\n//      Can return CVEs already fixed in this version, so the report flags it.\n// Fails loudly if the Nmap scan itself failed, so a broken scan shows as a red\n// execution instead of flowing downstream as a fake \"service\".\nconst input = $input.first().json;\nconst stdout = input.stdout || '';\n\nif (input.code !== 0) {\n  throw new Error(`Nmap scan failed (exit code ${input.code}): ${(input.stderr || '').slice(0, 300)}`);\n}\n\nconst NVD_API = 'https://services.nvd.nist.gov/rest/json/cves/2.0';\n\n// Nmap product name (lowercase) -> NVD \"vendor:product\".\n// Only add entries after checking NVD returns results for them.\n// aiohttp is mapped by hand because Nmap reports its CPE as python:python.\nconst CPE_MAP = {\n  'openssh': 'openbsd:openssh',\n  'aiohttp': 'aiohttp:aiohttp',\n  'apache httpd': 'apache:http_server',\n};\n\nfunction extractAttr(tag, attr) {\n  const match = tag.match(new RegExp(`\\\\b${attr}=\"([^\"]*)\"`));\n  return match ? match[1] : '';\n}\n\n// \"10.2p1 Ubuntu 2ubuntu3.8\" -> \"10.2p1\"\n// \"for_Windows_9.5\" (Win32-OpenSSH) -> \"9.5\": NVD only knows upstream version numbers,\n// and the raw string matched 3 CVEs instead of 35.\nfunction cleanVersion(version) {\n  return (version.split(/\\s+/)[0] || '').replace(/^for_windows_/i, '').trim();\n}\n\n// Builds a CPE 2.3 name, or '' if it can't be trusted.\nfunction buildCpe(product, version, nmapCpes) {\n  const v = cleanVersion(version);\n  if (!/^[A-Za-z0-9._-]+$/.test(v)) return '';          // odd characters: don't guess\n  const mapped = CPE_MAP[product.toLowerCase()];\n  if (mapped) return `cpe:2.3:a:${mapped}:${v}:*:*:*:*:*:*:*`;\n\n  // Otherwise trust Nmap's own CPE only if it names this product and carries a version.\n  // Nmap uses CPE 2.2 format: cpe:/a:vendor:product:version[:update]\n  for (const c of nmapCpes) {\n    const parts = c.replace(/^cpe:\\//, '').split(':');\n    const [part, vendor, prod, ver, update] = parts;\n    if (part !== 'a' || !vendor || !prod || !ver) continue;\n    if (!product.toLowerCase().includes(prod.toLowerCase().replace(/_/g, ' '))) continue;\n    return `cpe:2.3:a:${vendor}:${prod}:${ver}:${update || '*'}:*:*:*:*:*:*`;\n  }\n  return '';\n}\n\nconst results = [];\nconst hostBlocks = stdout.match(/<host[\\s\\S]*?<\\/host>/g) || [];\n\nfor (const hostBlock of hostBlocks) {\n  if (!hostBlock.includes('state=\"up\"')) continue;\n\n  const addrMatch = hostBlock.match(/<address addr=\"([^\"]+)\" addrtype=\"ipv4\"/);\n  const ip = addrMatch ? addrMatch[1] : 'unknown';\n\n  const hostnameMatch = hostBlock.match(/<hostname name=\"([^\"]+)\"/);\n  const hostname = hostnameMatch ? hostnameMatch[1] : '';\n\n  const portBlocks = hostBlock.match(/<port[\\s\\S]*?<\\/port>/g) || [];\n\n  for (const portBlock of portBlocks) {\n    if (!portBlock.includes('state=\"open\"')) continue;\n\n    const serviceTag = (portBlock.match(/<service [^>]*>/) || [''])[0];\n    const protocol  = extractAttr(portBlock, 'protocol');\n    const portid    = extractAttr(portBlock, 'portid');\n    const service   = extractAttr(serviceTag, 'name');\n    const product   = extractAttr(serviceTag, 'product');\n    const version   = extractAttr(serviceTag, 'version');\n    const extrainfo = extractAttr(serviceTag, 'extrainfo');\n    const nmapCpes  = [...portBlock.matchAll(/<cpe>(.*?)<\\/cpe>/g)].map(m => m[1]);\n\n    // Skip services missing a product or a version: without both, NVD returns\n    // noise (a bare \"nginx\" matched 497 CVEs back to 2009)\n    if (!product || !version) continue;\n\n    const cpeName = buildCpe(product, version, nmapCpes);\n    const nvdKeyword = `${product} ${cleanVersion(version)}`.trim();\n    const matchMethod = cpeName ? 'cpe' : 'keyword';\n    const nvdUrl = cpeName\n      ? `${NVD_API}?cpeName=${encodeURIComponent(cpeName)}&isVulnerable`\n      : `${NVD_API}?keywordSearch=${encodeURIComponent(nvdKeyword)}`;\n\n    // Distro builds (e.g. \"10.2p1 Ubuntu 2ubuntu3.8\") get security fixes backported\n    // without changing the upstream version, so some matched CVEs may already be patched.\n    const distroPackage = /ubuntu|debian|el\\d|fedora|alpine/i.test(version + ' ' + extrainfo);\n\n    results.push({\n      json: {\n        ip,\n        hostname,\n        protocol,\n        port:      parseInt(portid, 10),\n        service,\n        product,\n        version,\n        extrainfo,\n        cpe:       nmapCpes.join(' '),\n        cpeName,\n        matchMethod,\n        distroPackage,\n        nvdKeyword,\n        nvdUrl,\n        serviceId: `${ip}:${portid}/${protocol}`,\n        scannedAt: new Date().toISOString(),\n      }\n    });\n  }\n}\n\n// No services worth looking up: send nothing downstream (no NVD lookup, no AI triage).\nreturn results;"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        -880,
-        -1264
+        -688,
+        -1248
       ],
       "id": "b096a1cb-af17-4fdc-a37e-da7237151093",
       "name": "CVETriage - Parse XML"
@@ -61,31 +61,22 @@
       "type": "n8n-nodes-base.splitInBatches",
       "typeVersion": 3,
       "position": [
-        -576,
-        -1584
+        -528,
+        -1568
       ],
       "id": "77cbfad5-6e42-4683-ae6d-0b48a643fb46",
       "name": "CVETriage - Loop Services"
     },
     {
       "parameters": {
-        "url": "https://services.nvd.nist.gov/rest/json/cves/2.0",
-        "sendQuery": true,
-        "queryParameters": {
-          "parameters": [
-            {
-              "name": "keywordSearch",
-              "value": "={{ $json.nvdKeyword }}"
-            }
-          ]
-        },
+        "url": "={{ $json.nvdUrl }}",
         "options": {}
       },
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.4,
       "position": [
-        -464,
-        -1216
+        -496,
+        -1280
       ],
       "id": "8bed7b87-c884-4b8f-8aa4-9088a09be900",
       "name": "CVETriage - NVD Lookup"
@@ -93,14 +84,14 @@
     {
       "parameters": {
         "promptType": "define",
-        "text": "=You are a cybersecurity triage analyst. You will receive NVD API data containing CVEs for a detected network service.\n\nYour job is to:\n1. Identify the top CVEs by CVSS score from the vulnerabilities array\n2. Assign a priority: Critical (CVSS 9.0+), High (7.0-8.9), Medium (4.0-6.9), Low (below 4.0)\n3. Provide a one-sentence remediation recommendation for each CVE\n\nThe scanned service details are:\n- Service: {{ $('CVETriage - Parse XML').item.json.product }} {{ $('CVETriage - Parse XML').item.json.version }}\n- IP: {{ $('CVETriage - Parse XML').item.json.ip }}\n- Port: {{ $('CVETriage - Parse XML').item.json.port }}\n\nNVD API data (top 5 CVEs only):\n{{ JSON.stringify($json.vulnerabilities ? $json.vulnerabilities.slice(0,5) : []) }}\n\nRespond ONLY in this JSON format, no extra text:\n{\n  \"service\": \"<product and version>\",\n  \"ip\": \"<ip address>\",\n  \"port\": \"<port>\",\n  \"cves\": [\n    {\n      \"id\": \"<CVE-ID>\",\n      \"cvss\": <score>,\n      \"priority\": \"<Critical|High|Medium|Low>\",\n      \"summary\": \"<one sentence description>\",\n      \"remediation\": \"<one sentence fix>\"\n    }\n  ]\n}",
+        "text": "=You are a cybersecurity triage analyst. You will receive CVEs from the NVD API for one network service detected by Nmap.\n\nThe scanned service details are:\n- Service: {{ $('CVETriage - Parse XML').item.json.product }} {{ $('CVETriage - Parse XML').item.json.version }}\n- IP: {{ $('CVETriage - Parse XML').item.json.ip }}\n- Port: {{ $('CVETriage - Parse XML').item.json.port }}\n- Match method: {{ $('CVETriage - Parse XML').item.json.matchMethod }}\n- Distro package: {{ $('CVETriage - Parse XML').item.json.distroPackage }}\n- Total CVEs NVD matched: {{ $json.totalResults }}\n\nMatch method meaning:\n- \"cpe\": NVD already checked each CVE's affected-version range, so every CVE below affects this exact version.\n- \"keyword\": a text search. Some CVEs may already be fixed in this version. Drop any CVE whose description says it is fixed in this version or an earlier one.\n\nDistro package meaning:\n- true: the version string comes from a Linux distribution build (for example \"Ubuntu 2ubuntu3.8\"). Distributions backport security fixes without changing the upstream version, so some of these CVEs may already be patched. Start every remediation with \"Check the distro security notice first; \" and then give the fix.\n\nThe 5 highest-scoring CVEs, already sorted by CVSS score (highest first):\n{{ JSON.stringify(($json.vulnerabilities || []).filter(v => ['CVE-2008-3844'].indexOf(v.cve.id) === -1).map(v => ({ id: v.cve.id, m: v.cve.metrics || {}, d: v.cve.descriptions || [], p: v.cve.published || '' })).map(x => ({ id: x.id, cvss: (x.m.cvssMetricV31 || x.m.cvssMetricV40 || x.m.cvssMetricV30 || x.m.cvssMetricV2 || [{ cvssData: { baseScore: 0 } }])[0].cvssData.baseScore, published: x.p.slice(0, 10), description: (x.d.filter(e => e.lang === 'en')[0] || { value: '' }).value.slice(0, 300) })).sort((a, b) => b.cvss - a.cvss).slice(0, 5)) }}\n\nYour job is to:\n1. Use the CVSS score given for each CVE. Do not change it.\n2. Assign a priority: Critical (CVSS 9.0+), High (7.0-8.9), Medium (4.0-6.9), Low (below 4.0)\n3. Provide a one-sentence summary and a one-sentence remediation for each CVE.\n\nRespond ONLY in this JSON format, no extra text:\n{\n  \"service\": \"<product and version>\",\n  \"ip\": \"<ip address>\",\n  \"port\": \"<port>\",\n  \"cves\": [\n    {\n      \"id\": \"<CVE-ID>\",\n      \"cvss\": <score>,\n      \"priority\": \"<Critical|High|Medium|Low>\",\n      \"summary\": \"<one sentence description>\",\n      \"remediation\": \"<one sentence fix>\"\n    }\n  ]\n}",
         "options": {}
       },
       "type": "@n8n/n8n-nodes-langchain.agent",
       "typeVersion": 3.1,
       "position": [
-        -1504,
-        -1504
+        -1488,
+        -1632
       ],
       "id": "b302c34a-3f44-4641-9961-9ec2274b9c75",
       "name": "CVETriage - AI Triage"
@@ -118,8 +109,8 @@
       "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
       "typeVersion": 1.5,
       "position": [
-        -1504,
-        -1328
+        -1488,
+        -1392
       ],
       "id": "caca58b0-89bc-45ef-ab04-dd756ee5ad20",
       "name": "Anthropic Chat Model",
@@ -137,8 +128,8 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        -1024,
-        -1424
+        -1152,
+        -1392
       ],
       "id": "9ad926af-20cb-4157-b44b-be937b6c8fb3",
       "name": "CVETriage - Report Builder"
@@ -150,8 +141,8 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        -848,
-        -1424
+        -976,
+        -1392
       ],
       "id": "ebdfaa1b-1d9f-4c77-8a6f-7bf61923a96d",
       "name": "CVETriage - Write File"
@@ -164,8 +155,8 @@
       "type": "n8n-nodes-base.ssh",
       "typeVersion": 1,
       "position": [
-        -656,
-        -1424
+        -784,
+        -1392
       ],
       "id": "91deee7f-e6f4-496a-a851-30cbbfe2b5de",
       "name": "CVETriage - Save to Disk",
@@ -183,8 +174,8 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        -1216,
-        -1424
+        -1328,
+        -1392
       ],
       "id": "3b2b216f-4c0e-4412-a2fe-add1c1139ebe",
       "name": "CVETriage - Severity Filter"
@@ -313,9 +304,13 @@
   "active": true,
   "settings": {
     "executionOrder": "v1",
-    "binaryMode": "separate"
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "timezone": "America/New_York",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
   },
-  "versionId": "989fe589-1c62-4bd5-a091-29ed10fa435c",
+  "versionId": "43095148-7724-4c8d-b1e6-c4419805722a",
   "meta": {
     "templateCredsSetupCompleted": true,
     "instanceId": "2a2c072b2544679c21e34728aea326ae943580ea095f9845a1269124b81e2ae7"

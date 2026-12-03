@@ -47,7 +47,7 @@ No manual lookups. No spreadsheets. Just automated, AI-assisted vulnerability tr
 │                                                                     │
 │         ┌────────────────────────────────────────┐                  │
 │         │        DAILY AUTOMATED SCHEDULE        │                  │
-│         │   Triggers at 02:00 — zero touch       │                  │
+│         │   Triggers at 02:00 ET — zero touch    │                  │
 │         │   n8n orchestrates the full pipeline   │                  │
 │         └────────────────────────────────────────┘                  │
 └─────────────────────────────────────────────────────────────────────┘
@@ -55,11 +55,12 @@ No manual lookups. No spreadsheets. Just automated, AI-assisted vulnerability tr
 
 **Data Flow:**
 ```
-Schedule Trigger (02:00 daily)
+Schedule Trigger (02:00 daily, America/New_York)
     └──▶ SSH → Kali Linux: nmap -n -sV -sC -oX scan.xml 192.168.248.0/24
              └──▶ Parse XML: one item per service with product AND version (fails loudly if Nmap failed)
-                      └──▶ Loop Services ──loop──▶ NVD API v2.0 (keywordSearch = product + version)
-                               ▲                        └──▶ Claude AI: triage → CVSS priority + remediation
+                      │          builds a CPE 2.3 name per service (keyword search only as fallback)
+                      └──▶ Loop Services ──loop──▶ NVD API v2.0 (cpeName + isVulnerable)
+                               ▲                        └──▶ Claude AI: top 5 CVEs by CVSS → priority + remediation
                                └────────────────────────────────┘
                       └──done──▶ Severity Filter: keep CVEs with CVSS ≥ 7.0 (all services at once)
                                     └──▶ Report Builder: one markdown report per scan
@@ -96,14 +97,18 @@ Schedule Trigger (02:00 daily)
 - Only services with both a product and a version are looked up — a bare product name (e.g. `nginx`) matches hundreds of unrelated CVEs
 
 ### 📋 NVD API v2.0 Enrichment
-- Each detected service triggers an NVD API v2.0 query using `product + version` as the keyword
-- Returns CVE IDs, CVSS base scores, vulnerability descriptions, publication dates, and CPE identifiers
-- Results capped at top 5 CVEs per service to control AI triage token costs while capturing highest-severity findings
-- Loop node ensures services are processed one at a time to avoid API rate limiting
-- **Known limitation:** keyword search can return CVEs that were *fixed in* the detected version (e.g. "prior to 3.14.1" matched aiohttp 3.14.1). CPE-based matching is planned for v1.1
+- **CPE matching:** the parser turns each service into a CPE 2.3 product ID (e.g. `cpe:2.3:a:aiohttp:aiohttp:3.14.1:*:*:*:*:*:*:*`) and queries NVD with `cpeName` + `isVulnerable`, so NVD applies each CVE's affected-version range and only CVEs that affect *this exact version* come back
+- Product IDs come from a small verified map (OpenSSH, aiohttp, Apache httpd) or from Nmap's own CPE when it names the product and carries a version. Nmap reports aiohttp as `python:python`, so it is mapped by hand
+- Version strings are cleaned before matching: `10.2p1 Ubuntu 2ubuntu3.8` → `10.2p1`, `for_Windows_9.5` → `9.5` (the raw Windows string matched 3 CVEs instead of 35)
+- Keyword search (`product + version`) is kept only as a fallback when no trustworthy CPE can be built; the AI is told which method was used
+- Why it matters: keyword search for aiohttp 3.14.1 returned 4 CVEs that were already *fixed in* 3.14.1 and missed the real ones. CPE matching returned 19 CVEs fixed in 3.14.2–3.14.4
+- Only the 5 highest-scoring CVEs per service are sent to the AI, sorted in the prompt expression, with only ID, score, date and a 300-character description (≈13,800 tokens → a fraction of that)
+- `CVE-2008-3844` (Red Hat's tampered 2008 packages) is excluded by ID: NVD attaches it to every OpenSSH version, so it topped every OpenSSH table
+- Loop node processes services one at a time to stay within NVD rate limits
+- **Known limitations:** matching is by version, not platform, so Linux-only CVEs (e.g. CVE-2024-6387) can appear on Windows OpenSSH. Distro builds (Ubuntu/Debian) backport fixes without changing the upstream version, so those findings are flagged "Check the distro security notice first"
 
 ### 🤖 AI-Assisted Triage
-- Claude Sonnet 4.6 (`claude-sonnet-4-6`) receives NVD data and scanned service context per iteration
+- Claude Sonnet 4.6 (`claude-sonnet-4-6`) receives the ranked CVEs plus service context (match method, distro package) per iteration
 - Assigns priority based on CVSS: Critical (9.0+), High (7.0–8.9), Medium (4.0–6.9), Low (below 4.0)
 - Generates a one-sentence plain-English summary and remediation recommendation per CVE
 - Returns structured JSON for downstream report building — no parsing ambiguity
@@ -136,7 +141,7 @@ cvetriage/
 │   └── cvetriage-save.sh             # Forced command for the write-only report key
 │
 ├── prompts/
-│   └── triage_prompt.md              # Claude AI triage system prompt
+│   └── triage_prompt.md              # AI Triage prompt (exact n8n expression)
 │
 └── reports/
     └── sample_report.md              # Example CVETriage output report
@@ -222,12 +227,12 @@ sudo systemctl start ssh
 
 | # | Node | Type | Purpose |
 |---|------|------|---------|
-| 1 | CVETriage - Schedule | Schedule Trigger | Fires daily at 02:00 |
+| 1 | CVETriage - Schedule | Schedule Trigger | Fires daily at 02:00 (workflow timezone America/New_York) |
 | 2 | CVETriage - Nmap Scan | SSH | Runs Nmap on Kali — outputs XML to stdout |
-| 3 | CVETriage - Parse XML | Code (JS) | Parses XML, requires product + version, errors if Nmap failed |
+| 3 | CVETriage - Parse XML | Code (JS) | Parses XML, requires product + version, builds CPE 2.3 name and NVD URL, errors if Nmap failed |
 | 4 | CVETriage - Loop Services | Loop | Iterates one service per cycle |
-| 5 | CVETriage - NVD Lookup | HTTP Request | GET NVD API v2.0 per nvdKeyword |
-| 6 | CVETriage - AI Triage | AI Agent | Claude triages CVEs, returns priority JSON |
+| 5 | CVETriage - NVD Lookup | HTTP Request | GET `{{ $json.nvdUrl }}` (cpeName + isVulnerable, or keyword fallback) |
+| 6 | CVETriage - AI Triage | AI Agent | Claude triages the top 5 CVEs by CVSS, returns priority JSON |
 | 7 | CVETriage - Severity Filter | Code (JS) | Keeps CVEs with CVSS ≥ 7.0, per CVE |
 | 8 | CVETriage - Report Builder | Code (JS) | Builds markdown CVE report |
 | 9 | CVETriage - Write File | Code (JS) | Timestamped filename + base64 report |
@@ -239,22 +244,26 @@ sudo systemctl start ssh
 
 ```markdown
 # CVETriage Report
-**Generated:** 2026-06-14T16:08:05.397Z
+**Generated:** 2026-12-03T15:04:57.300Z
 
 ---
 
-## dnsmasq 2.86 — 192.168.248.2:53
+## aiohttp 3.14.1 — 192.168.248.20:8888
 
 | CVE ID | CVSS | Priority | Summary |
 |--------|------|----------|---------|
-| CVE-2021-45951 | 9.8 | Critical | Heap-based buffer overflow in check_bad_address() in dnsmasq 2.86, exploitable remotely without authentication. |
-| CVE-2021-45952 | 9.8 | Critical | Heap-based buffer overflow in dhcp_reply() in dnsmasq 2.86, allowing remote unauthenticated attackers to potentially execute arbitrary code. |
-| CVE-2021-45953 | 9.8 | Critical | Heap-based buffer overflow in extract_name() in dnsmasq 2.86, enabling remote unauthenticated code execution. |
+| CVE-2026-69244 | 7.5 | High | An out-of-bounds heap read in aiohttp's C response parser can be triggered by a malformed server response, potentially allowing an attacker-controlled server to cause a crash or information disclosure. |
+| CVE-2026-111064 | 7.5 | High | aiohttp lacks keepalive timeout enforcement during the initial phase of a request, allowing an attacker to hold idle connections open indefinitely and exhaust server connection capacity. |
+| CVE-2026-111066 | 7.5 | High | aiohttp's multipart request processing retains an unbounded number of open file descriptors, allowing an unauthenticated attacker to exhaust file descriptors via specially crafted multipart requests. |
+| CVE-2026-123817 | 7.5 | High | aiohttp's WebSocket reader retains a bytes object per transport read during frame reassembly, enabling a malicious peer to cause excessive memory consumption by splitting frames into many tiny reads. |
+| CVE-2026-128124 | 7.5 | High | aiohttp's Application.add_domain() converts wildcard characters into greedy regex fragments, allowing a domain mask with multiple wildcards to consume polynomial time when rejecting long hostnames, leading to a ReDoS condition. |
 
 ### Remediation Steps
-- **CVE-2021-45951:** Upgrade dnsmasq to 2.87 or later to obtain the security patch addressing this heap overflow.
-- **CVE-2021-45952:** Upgrade dnsmasq to 2.87 or later and restrict DHCP service exposure to trusted network segments.
-- **CVE-2021-45953:** Upgrade dnsmasq to 2.87 or later and apply network-level controls to limit DNS query sources.
+- **CVE-2026-69244:** Upgrade aiohttp to version 3.14.3 or later to resolve this out-of-bounds heap read vulnerability.
+- **CVE-2026-111064:** Upgrade aiohttp to version 3.14.4 or later to ensure proper keepalive timeout handling from the start of a connection.
+- **CVE-2026-111066:** Upgrade aiohttp to version 3.14.4 or later to fix unbounded file descriptor retention during multipart request processing.
+- **CVE-2026-123817:** Upgrade aiohttp to version 3.14.4 or later to fix the WebSocket reader memory retention issue.
+- **CVE-2026-128124:** Upgrade aiohttp to version 3.14.4 or later to address the polynomial-time regex evaluation vulnerability in domain mask handling.
 
 ---
 ```
@@ -326,8 +335,12 @@ sudo systemctl start ssh
 | v1.0.1 | One report per scan (filter/report moved after the loop) | ✅ Complete |
 | v1.0.1 | Write-only forced-command SSH key + base64 delivery (fixes quote/injection bug) | ✅ Complete |
 | v1.0.1 | Store historical reports with timestamp-based filenames | ✅ Complete |
-| v1.1 | CPE-based CVE matching (drop CVEs fixed in the detected version) | 🔲 Future |
-| v1.1 | Add Windows 11 and Ubuntu web server to scan scope | 🔲 Future |
+| v1.1 | CPE-based CVE matching (cpeName + isVulnerable, keyword fallback) | ✅ Complete |
+| v1.1 | AI receives top 5 CVEs ranked by CVSS (was NVD order, ~13.8k tokens) | ✅ Complete |
+| v1.1 | Distro-backport flag and CVE-2008-3844 exclusion | ✅ Complete |
+| v1.1 | Schedule pinned to America/New_York (instance default was UTC = 9 PM ET) | ✅ Complete |
+| v1.1 | Windows 11 and Ubuntu web server in scan scope (already inside 192.168.248.0/24; confirmed 2026-12-03) | ✅ Complete |
+| v1.1 | Platform-aware matching (no Linux-only CVEs on Windows hosts) | 🔲 Future |
 | v1.2 | Integrate Wazuh alerts as a second CVE trigger source | 🔲 Future |
 | v1.2 | Add Slack/email notification on Critical findings | 🔲 Future |
 | v1.3 | Add CVSS vector string parsing for attack vector context | 🔲 Future |

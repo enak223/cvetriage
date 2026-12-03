@@ -1,5 +1,10 @@
 // CVETriage - Parse XML
-// Parses Nmap XML into one item per open service with a known product/version.
+// Parses Nmap XML into one item per open service with a known product/version,
+// and builds the NVD lookup for it:
+//   1. CPE match (preferred): NVD applies each CVE's affected-version ranges, so
+//      only CVEs that really affect this version come back (cpeName + isVulnerable).
+//   2. Keyword match (fallback): used only when no trustworthy CPE can be built.
+//      Can return CVEs already fixed in this version, so the report flags it.
 // Fails loudly if the Nmap scan itself failed, so a broken scan shows as a red
 // execution instead of flowing downstream as a fake "service".
 const input = $input.first().json;
@@ -9,9 +14,46 @@ if (input.code !== 0) {
   throw new Error(`Nmap scan failed (exit code ${input.code}): ${(input.stderr || '').slice(0, 300)}`);
 }
 
+const NVD_API = 'https://services.nvd.nist.gov/rest/json/cves/2.0';
+
+// Nmap product name (lowercase) -> NVD "vendor:product".
+// Only add entries after checking NVD returns results for them.
+// aiohttp is mapped by hand because Nmap reports its CPE as python:python.
+const CPE_MAP = {
+  'openssh': 'openbsd:openssh',
+  'aiohttp': 'aiohttp:aiohttp',
+  'apache httpd': 'apache:http_server',
+};
+
 function extractAttr(tag, attr) {
-  const match = tag.match(new RegExp(`${attr}="([^"]*)"`));
+  const match = tag.match(new RegExp(`\\b${attr}="([^"]*)"`));
   return match ? match[1] : '';
+}
+
+// "10.2p1 Ubuntu 2ubuntu3.8" -> "10.2p1"
+// "for_Windows_9.5" (Win32-OpenSSH) -> "9.5": NVD only knows upstream version numbers,
+// and the raw string matched 3 CVEs instead of 35.
+function cleanVersion(version) {
+  return (version.split(/\s+/)[0] || '').replace(/^for_windows_/i, '').trim();
+}
+
+// Builds a CPE 2.3 name, or '' if it can't be trusted.
+function buildCpe(product, version, nmapCpes) {
+  const v = cleanVersion(version);
+  if (!/^[A-Za-z0-9._-]+$/.test(v)) return '';          // odd characters: don't guess
+  const mapped = CPE_MAP[product.toLowerCase()];
+  if (mapped) return `cpe:2.3:a:${mapped}:${v}:*:*:*:*:*:*:*`;
+
+  // Otherwise trust Nmap's own CPE only if it names this product and carries a version.
+  // Nmap uses CPE 2.2 format: cpe:/a:vendor:product:version[:update]
+  for (const c of nmapCpes) {
+    const parts = c.replace(/^cpe:\//, '').split(':');
+    const [part, vendor, prod, ver, update] = parts;
+    if (part !== 'a' || !vendor || !prod || !ver) continue;
+    if (!product.toLowerCase().includes(prod.toLowerCase().replace(/_/g, ' '))) continue;
+    return `cpe:2.3:a:${vendor}:${prod}:${ver}:${update || '*'}:*:*:*:*:*:*`;
+  }
+  return '';
 }
 
 const results = [];
@@ -31,17 +73,30 @@ for (const hostBlock of hostBlocks) {
   for (const portBlock of portBlocks) {
     if (!portBlock.includes('state="open"')) continue;
 
+    const serviceTag = (portBlock.match(/<service [^>]*>/) || [''])[0];
     const protocol  = extractAttr(portBlock, 'protocol');
     const portid    = extractAttr(portBlock, 'portid');
-    const service   = extractAttr(portBlock, 'name');
-    const product   = extractAttr(portBlock, 'product');
-    const version   = extractAttr(portBlock, 'version');
-    const extrainfo = extractAttr(portBlock, 'extrainfo');
-    const cpe       = (portBlock.match(/<cpe>(.*?)<\/cpe>/) || [])[1] || '';
-    const nvdKeyword = [product, version].filter(Boolean).join(' ').trim() || service;
-    // Skip services missing a product or a version: NVD keyword search needs both
-    // to return relevant CVEs (a bare "nginx" matched 497 CVEs back to 2009)
+    const service   = extractAttr(serviceTag, 'name');
+    const product   = extractAttr(serviceTag, 'product');
+    const version   = extractAttr(serviceTag, 'version');
+    const extrainfo = extractAttr(serviceTag, 'extrainfo');
+    const nmapCpes  = [...portBlock.matchAll(/<cpe>(.*?)<\/cpe>/g)].map(m => m[1]);
+
+    // Skip services missing a product or a version: without both, NVD returns
+    // noise (a bare "nginx" matched 497 CVEs back to 2009)
     if (!product || !version) continue;
+
+    const cpeName = buildCpe(product, version, nmapCpes);
+    const nvdKeyword = `${product} ${cleanVersion(version)}`.trim();
+    const matchMethod = cpeName ? 'cpe' : 'keyword';
+    const nvdUrl = cpeName
+      ? `${NVD_API}?cpeName=${encodeURIComponent(cpeName)}&isVulnerable`
+      : `${NVD_API}?keywordSearch=${encodeURIComponent(nvdKeyword)}`;
+
+    // Distro builds (e.g. "10.2p1 Ubuntu 2ubuntu3.8") get security fixes backported
+    // without changing the upstream version, so some matched CVEs may already be patched.
+    const distroPackage = /ubuntu|debian|el\d|fedora|alpine/i.test(version + ' ' + extrainfo);
+
     results.push({
       json: {
         ip,
@@ -52,8 +107,12 @@ for (const hostBlock of hostBlocks) {
         product,
         version,
         extrainfo,
-        cpe,
+        cpe:       nmapCpes.join(' '),
+        cpeName,
+        matchMethod,
+        distroPackage,
         nvdKeyword,
+        nvdUrl,
         serviceId: `${ip}:${portid}/${protocol}`,
         scannedAt: new Date().toISOString(),
       }
