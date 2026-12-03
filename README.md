@@ -47,7 +47,7 @@ No manual lookups. No spreadsheets. Just automated, AI-assisted vulnerability tr
 │                                                                     │
 │         ┌────────────────────────────────────────┐                  │
 │         │        DAILY AUTOMATED SCHEDULE        │                  │
-│         │   Triggers at 02:00 ET — zero touch    │                  │
+│         │   Triggers at 19:00 ET — zero touch    │                  │
 │         │   n8n orchestrates the full pipeline   │                  │
 │         └────────────────────────────────────────┘                  │
 └─────────────────────────────────────────────────────────────────────┘
@@ -55,7 +55,7 @@ No manual lookups. No spreadsheets. Just automated, AI-assisted vulnerability tr
 
 **Data Flow:**
 ```
-Schedule Trigger (02:00 daily, America/New_York)
+Schedule Trigger (19:00 daily, America/New_York)
     └──▶ SSH → Kali Linux: nmap -n -sV -sC -oX scan.xml 192.168.248.0/24
              └──▶ Parse XML: one item per service with product AND version (fails loudly if Nmap failed)
                       │          builds a CPE 2.3 name per service (keyword search only as fallback)
@@ -89,7 +89,8 @@ Schedule Trigger (02:00 daily, America/New_York)
 ## ✨ Features
 
 ### 🔎 Automated Network Scanning
-- Nmap runs daily via SSH to the Kali Linux VM — fully automated, no manual trigger needed
+- Nmap runs daily at 19:00 ET via SSH to the Kali Linux VM — fully automated, no manual trigger needed
+- Scheduled for the evening because the lab VMs run on a desktop that sleeps overnight: n8n does not catch up missed runs, so the original 02:00 schedule silently never fired. Verified with a test run fired by the schedule on 2026-12-03
 - Service version detection (`-sV`) and default script scanning (`-sC`) for deep fingerprinting
 - `-n` skips reverse DNS (Nmap 7.991 aborts in its DNS resolver without it)
 - XML output parsed by a custom JavaScript Code node into structured host/port/service/version objects
@@ -227,7 +228,7 @@ sudo systemctl start ssh
 
 | # | Node | Type | Purpose |
 |---|------|------|---------|
-| 1 | CVETriage - Schedule | Schedule Trigger | Fires daily at 02:00 (workflow timezone America/New_York) |
+| 1 | CVETriage - Schedule | Schedule Trigger | Fires daily at 19:00 (workflow timezone America/New_York) |
 | 2 | CVETriage - Nmap Scan | SSH | Runs Nmap on Kali — outputs XML to stdout |
 | 3 | CVETriage - Parse XML | Code (JS) | Parses XML, requires product + version, builds CPE 2.3 name and NVD URL, errors if Nmap failed |
 | 4 | CVETriage - Loop Services | Loop | Iterates one service per cycle |
@@ -338,7 +339,7 @@ sudo systemctl start ssh
 | v1.1 | CPE-based CVE matching (cpeName + isVulnerable, keyword fallback) | ✅ Complete |
 | v1.1 | AI receives top 5 CVEs ranked by CVSS (was NVD order, ~13.8k tokens) | ✅ Complete |
 | v1.1 | Distro-backport flag and CVE-2008-3844 exclusion | ✅ Complete |
-| v1.1 | Schedule pinned to America/New_York (instance default was UTC = 9 PM ET) | ✅ Complete |
+| v1.1 | Schedule pinned to America/New_York and moved to 19:00 (host sleeps overnight; 02:00 runs never fired) | ✅ Complete |
 | v1.1 | Windows 11 and Ubuntu web server in scan scope (already inside 192.168.248.0/24; confirmed 2026-12-03) | ✅ Complete |
 | v1.1 | Platform-aware matching (no Linux-only CVEs on Windows hosts) | 🔲 Future |
 | v1.2 | Integrate Wazuh alerts as a second CVE trigger source | 🔲 Future |

@@ -6,7 +6,7 @@
         "rule": {
           "interval": [
             {
-              "triggerAtHour": 2
+              "triggerAtHour": 19
             }
           ]
         }
@@ -14,10 +14,10 @@
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.3,
       "position": [
-        -1072,
-        -1248
+        -1520,
+        -1456
       ],
-      "id": "d9640086-a667-403b-a96b-3a5d238c86d0",
+      "id": "d0632b7a-df8e-4104-bf4d-194aa4276d07",
       "name": "CVETriage - Schedule"
     },
     {
@@ -27,10 +27,10 @@
       "type": "n8n-nodes-base.ssh",
       "typeVersion": 1,
       "position": [
-        -880,
-        -1248
+        -1328,
+        -1456
       ],
-      "id": "2b192e88-7923-4f11-94c6-375a765768b4",
+      "id": "a3e1af70-2d34-4065-ad43-9d8f11cb4171",
       "name": "CVETriage - Nmap Scan",
       "credentials": {
         "sshPassword": {
@@ -46,10 +46,10 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        -688,
-        -1248
+        -1136,
+        -1456
       ],
-      "id": "b096a1cb-af17-4fdc-a37e-da7237151093",
+      "id": "1145c981-2e21-4dcd-9cb4-bde8eca6650c",
       "name": "CVETriage - Parse XML"
     },
     {
@@ -61,10 +61,10 @@
       "type": "n8n-nodes-base.splitInBatches",
       "typeVersion": 3,
       "position": [
-        -528,
-        -1568
+        -976,
+        -1776
       ],
-      "id": "77cbfad5-6e42-4683-ae6d-0b48a643fb46",
+      "id": "1690ac21-c155-4154-84a2-a52566756f11",
       "name": "CVETriage - Loop Services"
     },
     {
@@ -75,10 +75,10 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.4,
       "position": [
-        -496,
-        -1280
+        -944,
+        -1488
       ],
-      "id": "8bed7b87-c884-4b8f-8aa4-9088a09be900",
+      "id": "d15e0ee6-f38c-427c-8d44-0baf51291e52",
       "name": "CVETriage - NVD Lookup"
     },
     {
@@ -90,10 +90,10 @@
       "type": "@n8n/n8n-nodes-langchain.agent",
       "typeVersion": 3.1,
       "position": [
-        -1488,
-        -1632
+        -1936,
+        -1840
       ],
-      "id": "b302c34a-3f44-4641-9961-9ec2274b9c75",
+      "id": "82ede37e-f110-4a4e-9f42-63d2524124f6",
       "name": "CVETriage - AI Triage"
     },
     {
@@ -109,10 +109,10 @@
       "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
       "typeVersion": 1.5,
       "position": [
-        -1488,
-        -1392
+        -1936,
+        -1600
       ],
-      "id": "caca58b0-89bc-45ef-ab04-dd756ee5ad20",
+      "id": "0bdf4ef2-58dc-4c1d-bd70-97e37c596947",
       "name": "Anthropic Chat Model",
       "credentials": {
         "anthropicApi": {
@@ -128,10 +128,10 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        -1152,
-        -1392
+        -1600,
+        -1600
       ],
-      "id": "9ad926af-20cb-4157-b44b-be937b6c8fb3",
+      "id": "4be6a4b7-401a-400a-9d6d-09cfe9c149df",
       "name": "CVETriage - Report Builder"
     },
     {
@@ -141,10 +141,10 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        -976,
-        -1392
+        -1424,
+        -1600
       ],
-      "id": "ebdfaa1b-1d9f-4c77-8a6f-7bf61923a96d",
+      "id": "8bb0d6e7-acc6-4f17-8793-e6144beaae1e",
       "name": "CVETriage - Write File"
     },
     {
@@ -155,10 +155,10 @@
       "type": "n8n-nodes-base.ssh",
       "typeVersion": 1,
       "position": [
-        -784,
-        -1392
+        -1232,
+        -1600
       ],
-      "id": "91deee7f-e6f4-496a-a851-30cbbfe2b5de",
+      "id": "82c7a240-c113-40c3-ae93-f80bb619c2e5",
       "name": "CVETriage - Save to Disk",
       "credentials": {
         "sshPrivateKey": {
@@ -174,10 +174,10 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        -1328,
-        -1392
+        -1776,
+        -1600
       ],
-      "id": "3b2b216f-4c0e-4412-a2fe-add1c1139ebe",
+      "id": "e800919f-1654-4da0-907c-a2be2ef1df19",
       "name": "CVETriage - Severity Filter"
     }
   ],
@@ -310,7 +310,7 @@
     "callerPolicy": "workflowsFromSameOwner",
     "availableInMCP": false
   },
-  "versionId": "43095148-7724-4c8d-b1e6-c4419805722a",
+  "versionId": "50438f6e-22ce-40e0-a01b-fe933def7802",
   "meta": {
     "templateCredsSetupCompleted": true,
     "instanceId": "2a2c072b2544679c21e34728aea326ae943580ea095f9845a1269124b81e2ae7"
