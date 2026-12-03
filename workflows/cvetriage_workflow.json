@@ -14,21 +14,21 @@
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.3,
       "position": [
-        -1344,
-        -1152
+        -1328,
+        -1168
       ],
       "id": "d9640086-a667-403b-a96b-3a5d238c86d0",
       "name": "CVETriage - Schedule"
     },
     {
       "parameters": {
-        "command": "nmap -sV -sC -oX /tmp/cvetriage_scan.xml 192.168.248.0/24 && cat /tmp/cvetriage_scan.xml"
+        "command": "nmap -n -sV -sC -oX /tmp/cvetriage_scan.xml 192.168.248.0/24 && cat /tmp/cvetriage_scan.xml"
       },
       "type": "n8n-nodes-base.ssh",
       "typeVersion": 1,
       "position": [
-        -1136,
-        -1152
+        -1072,
+        -1264
       ],
       "id": "2b192e88-7923-4f11-94c6-375a765768b4",
       "name": "CVETriage - Nmap Scan",
@@ -41,13 +41,13 @@
     },
     {
       "parameters": {
-        "jsCode": "const stdout = $input.first().json.stdout;\n\nfunction extractAttr(tag, attr) {\n  const match = tag.match(new RegExp(`${attr}=\"([^\"]*)\"`));\n  return match ? match[1] : '';\n}\n\nconst results = [];\nconst hostBlocks = stdout.match(/<host[\\s\\S]*?<\\/host>/g) || [];\n\nfor (const hostBlock of hostBlocks) {\n  if (!hostBlock.includes('state=\"up\"')) continue;\n\n  const addrMatch = hostBlock.match(/<address addr=\"([^\"]+)\" addrtype=\"ipv4\"/);\n  const ip = addrMatch ? addrMatch[1] : 'unknown';\n\n  const hostnameMatch = hostBlock.match(/<hostname name=\"([^\"]+)\"/);\n  const hostname = hostnameMatch ? hostnameMatch[1] : '';\n\n  const portBlocks = hostBlock.match(/<port[\\s\\S]*?<\\/port>/g) || [];\n\n  for (const portBlock of portBlocks) {\n    if (!portBlock.includes('state=\"open\"')) continue;\n\n    const protocol  = extractAttr(portBlock, 'protocol');\n    const portid    = extractAttr(portBlock, 'portid');\n    const service   = extractAttr(portBlock, 'name');\n    const product   = extractAttr(portBlock, 'product');\n    const version   = extractAttr(portBlock, 'version');\n    const extrainfo = extractAttr(portBlock, 'extrainfo');\n    const cpe       = (portBlock.match(/<cpe>(.*?)<\\/cpe>/) || [])[1] || '';\n    const nvdKeyword = [product, version].filter(Boolean).join(' ').trim() || service;\n    // Skip services with no product or version detected\n    if (!product && !version) continue;\n    results.push({\n      json: {\n        ip,\n        hostname,\n        protocol,\n        port:      parseInt(portid, 10),\n        service,\n        product,\n        version,\n        extrainfo,\n        cpe,\n        nvdKeyword,\n        serviceId: `${ip}:${portid}/${protocol}`,\n        scannedAt: new Date().toISOString(),\n      }\n    });\n  }\n}\n\nif (results.length === 0) {\n  return [{ json: { status: 'no_open_ports', scannedAt: new Date().toISOString() } }];\n}\n\nreturn results;"
+        "jsCode": "// CVETriage - Parse XML\n// Parses Nmap XML into one item per open service with a known product/version.\n// Fails loudly if the Nmap scan itself failed, so a broken scan shows as a red\n// execution instead of flowing downstream as a fake \"service\".\nconst input = $input.first().json;\nconst stdout = input.stdout || '';\n\nif (input.code !== 0) {\n  throw new Error(`Nmap scan failed (exit code ${input.code}): ${(input.stderr || '').slice(0, 300)}`);\n}\n\nfunction extractAttr(tag, attr) {\n  const match = tag.match(new RegExp(`${attr}=\"([^\"]*)\"`));\n  return match ? match[1] : '';\n}\n\nconst results = [];\nconst hostBlocks = stdout.match(/<host[\\s\\S]*?<\\/host>/g) || [];\n\nfor (const hostBlock of hostBlocks) {\n  if (!hostBlock.includes('state=\"up\"')) continue;\n\n  const addrMatch = hostBlock.match(/<address addr=\"([^\"]+)\" addrtype=\"ipv4\"/);\n  const ip = addrMatch ? addrMatch[1] : 'unknown';\n\n  const hostnameMatch = hostBlock.match(/<hostname name=\"([^\"]+)\"/);\n  const hostname = hostnameMatch ? hostnameMatch[1] : '';\n\n  const portBlocks = hostBlock.match(/<port[\\s\\S]*?<\\/port>/g) || [];\n\n  for (const portBlock of portBlocks) {\n    if (!portBlock.includes('state=\"open\"')) continue;\n\n    const protocol  = extractAttr(portBlock, 'protocol');\n    const portid    = extractAttr(portBlock, 'portid');\n    const service   = extractAttr(portBlock, 'name');\n    const product   = extractAttr(portBlock, 'product');\n    const version   = extractAttr(portBlock, 'version');\n    const extrainfo = extractAttr(portBlock, 'extrainfo');\n    const cpe       = (portBlock.match(/<cpe>(.*?)<\\/cpe>/) || [])[1] || '';\n    const nvdKeyword = [product, version].filter(Boolean).join(' ').trim() || service;\n    // Skip services missing a product or a version: NVD keyword search needs both\n    // to return relevant CVEs (a bare \"nginx\" matched 497 CVEs back to 2009)\n    if (!product || !version) continue;\n    results.push({\n      json: {\n        ip,\n        hostname,\n        protocol,\n        port:      parseInt(portid, 10),\n        service,\n        product,\n        version,\n        extrainfo,\n        cpe,\n        nvdKeyword,\n        serviceId: `${ip}:${portid}/${protocol}`,\n        scannedAt: new Date().toISOString(),\n      }\n    });\n  }\n}\n\n// No services worth looking up: send nothing downstream (no NVD lookup, no AI triage).\nreturn results;"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        -928,
-        -1152
+        -880,
+        -1264
       ],
       "id": "b096a1cb-af17-4fdc-a37e-da7237151093",
       "name": "CVETriage - Parse XML"
@@ -61,23 +61,11 @@
       "type": "n8n-nodes-base.splitInBatches",
       "typeVersion": 3,
       "position": [
-        -736,
-        -1152
+        -576,
+        -1584
       ],
       "id": "77cbfad5-6e42-4683-ae6d-0b48a643fb46",
       "name": "CVETriage - Loop Services"
-    },
-    {
-      "parameters": {},
-      "type": "n8n-nodes-base.noOp",
-      "name": "loop missing part",
-      "typeVersion": 1,
-      "position": [
-        496,
-        384
-      ],
-      "id": "328eba67-4434-43b4-b69e-426e206f570a",
-      "placeholder": true
     },
     {
       "parameters": {
@@ -96,8 +84,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.4,
       "position": [
-        -480,
-        -1136
+        -464,
+        -1216
       ],
       "id": "8bed7b87-c884-4b8f-8aa4-9088a09be900",
       "name": "CVETriage - NVD Lookup"
@@ -111,8 +99,8 @@
       "type": "@n8n/n8n-nodes-langchain.agent",
       "typeVersion": 3.1,
       "position": [
-        -1440,
-        -1376
+        -1504,
+        -1504
       ],
       "id": "b302c34a-3f44-4641-9961-9ec2274b9c75",
       "name": "CVETriage - AI Triage"
@@ -130,8 +118,8 @@
       "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
       "typeVersion": 1.5,
       "position": [
-        -1456,
-        -1232
+        -1504,
+        -1328
       ],
       "id": "caca58b0-89bc-45ef-ab04-dd756ee5ad20",
       "name": "Anthropic Chat Model",
@@ -144,81 +132,62 @@
     },
     {
       "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "leftValue": "",
-            "typeValidation": "strict",
-            "version": 3
-          },
-          "conditions": [
-            {
-              "id": "b6763fb7-cbf6-4306-a6cb-2ca565c4bab9",
-              "leftValue": "={{ $json.output }}",
-              "rightValue": "Critical",
-              "operator": {
-                "type": "string",
-                "operation": "contains"
-              }
-            }
-          ],
-          "combinator": "and"
-        },
-        "options": {}
-      },
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.3,
-      "position": [
-        -1152,
-        -1376
-      ],
-      "id": "c79f9db1-bb03-4035-a002-09abf8a7fac6",
-      "name": "CVETriage - Severity Filter"
-    },
-    {
-      "parameters": {
         "jsCode": "const items = $input.all();\nlet report = `# CVETriage Report\\n`;\nreport += `**Generated:** ${new Date().toISOString()}\\n\\n`;\nreport += `---\\n\\n`;\n\nfor (const item of items) {\n  let parsed;\n  try {\n    const raw = item.json.output.replace(/```json|```/g, '').trim();\n    parsed = JSON.parse(raw);\n  } catch(e) {\n    continue;\n  }\n\n  report += `## ${parsed.service} — ${parsed.ip}:${parsed.port}\\n\\n`;\n  report += `| CVE ID | CVSS | Priority | Summary |\\n`;\n  report += `|--------|------|----------|---------|\\n`;\n\n  for (const cve of parsed.cves) {\n    report += `| ${cve.id} | ${cve.cvss} | ${cve.priority} | ${cve.summary} |\\n`;\n  }\n\n  report += `\\n### Remediation Steps\\n`;\n  for (const cve of parsed.cves) {\n    report += `- **${cve.id}:** ${cve.remediation}\\n`;\n  }\n  report += `\\n---\\n\\n`;\n}\n\nreturn [{ json: { report, generatedAt: new Date().toISOString() } }];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        -928,
-        -1456
+        -1024,
+        -1424
       ],
       "id": "9ad926af-20cb-4157-b44b-be937b6c8fb3",
       "name": "CVETriage - Report Builder"
     },
     {
       "parameters": {
-        "jsCode": "const report = $input.first().json.report;\nconst timestamp = new Date().toISOString().replace(/[:.]/g, '-');\nconst filename = `cvetriage_report_${timestamp}.md`;\n\nconst binary = Buffer.from(report.replace(/\\\\n/g, '\\n'), 'utf8').toString('base64');\n\nreturn [{\n  json: {\n    filename,\n    generatedAt: $input.first().json.generatedAt\n  },\n  binary: {\n    data: {\n      data: binary,\n      mimeType: 'text/markdown',\n      fileName: filename\n    }\n  }\n}];"
+        "jsCode": "const report = $input.first().json.report;\nconst timestamp = new Date().toISOString().replace(/[:.]/g, '-');\nconst filename = `cvetriage_report_${timestamp}.md`;\n\nconst binary = Buffer.from(report.replace(/\\\\n/g, '\\n'), 'utf8').toString('base64');\n\nreturn [{\n  json: {\n    filename,\n    reportB64: binary,\n    generatedAt: $input.first().json.generatedAt\n  },\n  binary: {\n    data: {\n      data: binary,\n      mimeType: 'text/markdown',\n      fileName: filename\n    }\n  }\n}];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        -736,
-        -1456
+        -848,
+        -1424
       ],
       "id": "ebdfaa1b-1d9f-4c77-8a6f-7bf61923a96d",
       "name": "CVETriage - Write File"
     },
     {
       "parameters": {
-        "command": "=echo '{{ $('CVETriage - Report Builder').item.json.report.replace(/\\\\n/g, \"\\n\") }}' > /home/ubuntuai/cvetriage_reports/cvetriage_report.md"
+        "authentication": "privateKey",
+        "command": "={{ $json.filename }} {{ $json.reportB64 }}"
       },
       "type": "n8n-nodes-base.ssh",
       "typeVersion": 1,
       "position": [
-        -528,
-        -1456
+        -656,
+        -1424
       ],
       "id": "91deee7f-e6f4-496a-a851-30cbbfe2b5de",
       "name": "CVETriage - Save to Disk",
       "credentials": {
-        "sshPassword": {
-          "id": "gtaI2jJmO0f3vjao",
-          "name": "ubuntuai SSH Password account"
+        "sshPrivateKey": {
+          "id": "vPDYFu6Ip8QUuLlD",
+          "name": "CVETriage write-only key"
         }
       }
+    },
+    {
+      "parameters": {
+        "jsCode": "// CVETriage - Severity Filter\n// Keeps only CVEs with CVSS >= 7.0 (High and Critical), checked per CVE by numeric score.\n// Services with no CVE at or above the threshold are dropped from the report.\nconst THRESHOLD = 7.0;\nconst out = [];\nfor (const item of $input.all()) {\n  let parsed;\n  try {\n    parsed = JSON.parse(String(item.json.output).replace(/```json|```/g, '').trim());\n  } catch (e) {\n    continue; // unparseable AI output is skipped, same as the Report Builder does\n  }\n  const cves = (parsed.cves || [])\n    .filter(c => Number(c.cvss) >= THRESHOLD)\n    .sort((a, b) => Number(b.cvss) - Number(a.cvss));\n  if (cves.length === 0) continue;\n  out.push({ json: { output: JSON.stringify({ ...parsed, cves }) } });\n}\nreturn out;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1216,
+        -1424
+      ],
+      "id": "3b2b216f-4c0e-4412-a2fe-add1c1139ebe",
+      "name": "CVETriage - Severity Filter"
     }
   ],
   "pinData": {},
@@ -258,7 +227,13 @@
     },
     "CVETriage - Loop Services": {
       "main": [
-        [],
+        [
+          {
+            "node": "CVETriage - Severity Filter",
+            "type": "main",
+            "index": 0
+          }
+        ],
         [
           {
             "node": "CVETriage - NVD Lookup",
@@ -268,19 +243,9 @@
         ]
       ]
     },
-    "loop missing part": {
-      "main": [
-        []
-      ]
-    },
     "CVETriage - NVD Lookup": {
       "main": [
         [
-          {
-            "node": "CVETriage - Loop Services",
-            "type": "main",
-            "index": 0
-          },
           {
             "node": "CVETriage - AI Triage",
             "type": "main",
@@ -304,18 +269,7 @@
       "main": [
         [
           {
-            "node": "CVETriage - Severity Filter",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "CVETriage - Severity Filter": {
-      "main": [
-        [
-          {
-            "node": "CVETriage - Report Builder",
+            "node": "CVETriage - Loop Services",
             "type": "main",
             "index": 0
           }
@@ -343,6 +297,17 @@
           }
         ]
       ]
+    },
+    "CVETriage - Severity Filter": {
+      "main": [
+        [
+          {
+            "node": "CVETriage - Report Builder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": true,
@@ -350,7 +315,7 @@
     "executionOrder": "v1",
     "binaryMode": "separate"
   },
-  "versionId": "f92d7dd4-4415-414d-a99b-099219fcb6f1",
+  "versionId": "989fe589-1c62-4bd5-a091-29ed10fa435c",
   "meta": {
     "templateCredsSetupCompleted": true,
     "instanceId": "2a2c072b2544679c21e34728aea326ae943580ea095f9845a1269124b81e2ae7"
