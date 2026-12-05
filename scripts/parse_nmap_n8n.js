@@ -7,6 +7,8 @@
 //      Can return CVEs already fixed in this version, so the report flags it.
 // Fails loudly if the Nmap scan itself failed, so a broken scan shows as a red
 // execution instead of flowing downstream as a fake "service".
+// Tags every service with its host's OS (hostOs), because NVD's CPE match ignores the
+// platform: OpenSSH 9.5 on Windows still matches Linux-only CVEs such as CVE-2024-6387.
 const input = $input.first().json;
 const stdout = input.stdout || '';
 
@@ -35,6 +37,25 @@ function extractAttr(tag, attr) {
 // and the raw string matched 3 CVEs instead of 35.
 function cleanVersion(version) {
   return (version.split(/\s+/)[0] || '').replace(/^for_windows_/i, '').trim();
+}
+
+// Works out the host's OS from every open port, not just the ones we look up.
+// 1. Nmap's ostype on any service (e.g. Windows RPC says "Windows"); most common wins.
+// 2. Fallback hints in version/extrainfo: "for_Windows_9.5" (Win32-OpenSSH) or "Ubuntu Linux".
+function detectHostOs(portBlocks) {
+  const votes = {};
+  let hint = '';
+  for (const pb of portBlocks) {
+    if (!pb.includes('state="open"')) continue;
+    const tag = (pb.match(/<service [^>]*>/) || [''])[0];
+    const ostype = extractAttr(tag, 'ostype');
+    if (ostype) votes[ostype] = (votes[ostype] || 0) + 1;
+    const text = `${extractAttr(tag, 'version')} ${extractAttr(tag, 'extrainfo')}`;
+    if (!hint && /for_windows|windows/i.test(text)) hint = 'Windows';
+    if (!hint && /ubuntu|debian|linux|el\d|fedora|alpine/i.test(text)) hint = 'Linux';
+  }
+  const best = Object.entries(votes).sort((a, b) => b[1] - a[1])[0];
+  return best ? best[0] : (hint || 'unknown');
 }
 
 // Builds a CPE 2.3 name, or '' if it can't be trusted.
@@ -69,6 +90,7 @@ for (const hostBlock of hostBlocks) {
   const hostname = hostnameMatch ? hostnameMatch[1] : '';
 
   const portBlocks = hostBlock.match(/<port[\s\S]*?<\/port>/g) || [];
+  const hostOs = detectHostOs(portBlocks);
 
   for (const portBlock of portBlocks) {
     if (!portBlock.includes('state="open"')) continue;
@@ -101,6 +123,7 @@ for (const hostBlock of hostBlocks) {
       json: {
         ip,
         hostname,
+        hostOs,
         protocol,
         port:      parseInt(portid, 10),
         service,

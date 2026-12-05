@@ -103,13 +103,14 @@ Schedule Trigger (19:00 daily, America/New_York)
 - Version strings are cleaned before matching: `10.2p1 Ubuntu 2ubuntu3.8` → `10.2p1`, `for_Windows_9.5` → `9.5` (the raw Windows string matched 3 CVEs instead of 35)
 - Keyword search (`product + version`) is kept only as a fallback when no trustworthy CPE can be built; the AI is told which method was used
 - Why it matters: keyword search for aiohttp 3.14.1 returned 4 CVEs that were already *fixed in* 3.14.1 and missed the real ones. CPE matching returned 19 CVEs fixed in 3.14.2–3.14.4
-- Only the 5 highest-scoring CVEs per service are sent to the AI, sorted in the prompt expression, with only ID, score, date and a 300-character description (≈13,800 tokens → a fraction of that)
+- Only the 5 highest-scoring CVEs per service are sent to the AI, sorted in the prompt expression, with only ID, score, date and a 500-character description (≈13,800 tokens → a fraction of that)
 - `CVE-2008-3844` (Red Hat's tampered 2008 packages) is excluded by ID: NVD attaches it to every OpenSSH version, so it topped every OpenSSH table
 - Loop node processes services one at a time to stay within NVD rate limits
-- **Known limitations:** matching is by version, not platform, so Linux-only CVEs (e.g. CVE-2024-6387) can appear on Windows OpenSSH. Distro builds (Ubuntu/Debian) backport fixes without changing the upstream version, so those findings are flagged "Check the distro security notice first"
+- **Platform-aware matching (v1.1):** NVD's version match ignores the OS. Its CPE data for CVE-2024-6387 lists `cpe:2.3:a:openbsd:openssh` on its own, with no Linux or glibc platform CPE, so OpenSSH 9.5 on Windows still matched Linux-only CVEs. The parser now tags every service with its host's OS (most common Nmap `ostype` across the host's open ports, e.g. Windows RPC/NetBIOS on .129; fallback hints like `for_Windows` or `Ubuntu Linux`). The AI marks each CVE `applicable` with a `platform_note` that names its source (the CVE description or the vendor advisory), and keeps it when unsure. A short ID list in the Severity Filter covers CVEs whose OS limit appears only in vendor advisories: CVE-2024-6387 (glibc-based Linux per Qualys; Microsoft confirmed Windows is not affected). Non-applicable CVEs are listed under **"Not applicable on this platform"** in the report instead of being dropped
+- **Known limitation:** distro builds (Ubuntu/Debian) backport fixes without changing the upstream version, so those findings are flagged "Check the distro security notice first"
 
 ### 🤖 AI-Assisted Triage
-- Claude Sonnet 4.6 (`claude-sonnet-4-6`) receives the ranked CVEs plus service context (match method, distro package) per iteration
+- Claude Sonnet 4.6 (`claude-sonnet-4-6`) receives the ranked CVEs plus service context (match method, distro package, host OS) per iteration
 - Assigns priority based on CVSS: Critical (9.0+), High (7.0–8.9), Medium (4.0–6.9), Low (below 4.0)
 - Generates a one-sentence plain-English summary and remediation recommendation per CVE
 - Returns structured JSON for downstream report building — no parsing ambiguity
@@ -341,7 +342,7 @@ sudo systemctl start ssh
 | v1.1 | Distro-backport flag and CVE-2008-3844 exclusion | ✅ Complete |
 | v1.1 | Schedule pinned to America/New_York and moved to 19:00 (host sleeps overnight; 02:00 runs never fired) | ✅ Complete |
 | v1.1 | Windows 11 and Ubuntu web server in scan scope (already inside 192.168.248.0/24; confirmed 2026-12-03) | ✅ Complete |
-| v1.1 | Platform-aware matching (no Linux-only CVEs on Windows hosts) | 🔲 Future |
+| v1.1 | Platform-aware matching (no Linux-only CVEs on Windows hosts) | ✅ Complete |
 | v1.2 | Integrate Wazuh alerts as a second CVE trigger source | 🔲 Future |
 | v1.2 | Add Slack/email notification on Critical findings | 🔲 Future |
 | v1.3 | Add CVSS vector string parsing for attack vector context | 🔲 Future |
