@@ -346,7 +346,7 @@ sudo systemctl start ssh
 | v1.2 | Integrate Wazuh alerts as a second CVE trigger source | 🔲 Future |
 | v1.2 | Slack notification (incoming webhook) on Critical findings (CVSS ≥ 9.0) | ✅ Complete |
 | v1.2 | Email notification on Critical findings | 🔲 Future |
-| v1.3 | Add CVSS vector string parsing for attack vector context | 🔲 Future |
+| v1.3 | CVSS vector string parsed into plain-English attack-vector context per CVE (AV/AC/PR/UI/Scope/CIA; CVSS v3.0/3.1/4.0/2.0) | ✅ Complete |
 | v1.4 | Build a dashboard to visualize CVE trends over time | 🔲 Future |
 
 ---
