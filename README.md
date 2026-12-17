@@ -344,7 +344,8 @@ sudo systemctl start ssh
 | v1.1 | Windows 11 and Ubuntu web server in scan scope (already inside 192.168.248.0/24; confirmed 2026-12-03) | ✅ Complete |
 | v1.1 | Platform-aware matching (no Linux-only CVEs on Windows hosts) | ✅ Complete |
 | v1.2 | Integrate Wazuh alerts as a second CVE trigger source | 🔲 Future |
-| v1.2 | Add Slack/email notification on Critical findings | 🔲 Future |
+| v1.2 | Slack notification (incoming webhook) on Critical findings (CVSS ≥ 9.0) | ✅ Complete |
+| v1.2 | Email notification on Critical findings | 🔲 Future |
 | v1.3 | Add CVSS vector string parsing for attack vector context | 🔲 Future |
 | v1.4 | Build a dashboard to visualize CVE trends over time | 🔲 Future |
 

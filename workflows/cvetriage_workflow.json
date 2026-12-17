@@ -35,7 +35,7 @@
       "credentials": {
         "sshPassword": {
           "id": "ead40n1im1mGVoUd",
-          "name": "CVETriage – Kali scanner (password)"
+          "name": "CVETriage \u2013 Kali scanner (password)"
         }
       }
     },
@@ -123,7 +123,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// CVETriage - Report Builder\n// One section per service: applicable CVEs with remediation, then any CVEs that\n// match the version but only affect another OS (kept visible, not counted as findings).\nconst items = $input.all();\nlet report = `# CVETriage Report\\n`;\nreport += `**Generated:** ${new Date().toISOString()}\\n\\n`;\nreport += `---\\n\\n`;\n\nfor (const item of items) {\n  let parsed;\n  try {\n    const raw = item.json.output.replace(/```json|```/g, '').trim();\n    parsed = JSON.parse(raw);\n  } catch(e) {\n    continue;\n  }\n  const cves = parsed.cves || [];\n  const excluded = parsed.excluded || [];\n  const os = parsed.host_os ? ` (${parsed.host_os})` : '';\n\n  report += `## ${parsed.service} — ${parsed.ip}:${parsed.port}${os}\\n\\n`;\n\n  if (cves.length > 0) {\n    report += `| CVE ID | CVSS | Priority | Summary |\\n`;\n    report += `|--------|------|----------|---------|\\n`;\n    for (const cve of cves) {\n      report += `| ${cve.id} | ${cve.cvss} | ${cve.priority} | ${cve.summary} |\\n`;\n    }\n    report += `\\n### Remediation Steps\\n`;\n    for (const cve of cves) {\n      report += `- **${cve.id}:** ${cve.remediation}\\n`;\n    }\n  } else {\n    report += `No High or Critical CVEs apply to this host's OS.\\n`;\n  }\n\n  if (excluded.length > 0) {\n    report += `\\n### Not applicable on this platform\\n`;\n    for (const cve of excluded) {\n      report += `- **${cve.id}** (CVSS ${cve.cvss}): ${cve.platform_note || 'affects another OS'}\\n`;\n    }\n  }\n  report += `\\n---\\n\\n`;\n}\n\nreturn [{ json: { report, generatedAt: new Date().toISOString() } }];"
+        "jsCode": "// CVETriage - Report Builder\n// One section per service: applicable CVEs with remediation, then any CVEs that\n// match the version but only affect another OS (kept visible, not counted as findings).\nconst items = $input.all();\nlet report = `# CVETriage Report\\n`;\nreport += `**Generated:** ${new Date().toISOString()}\\n\\n`;\nreport += `---\\n\\n`;\n\nfor (const item of items) {\n  let parsed;\n  try {\n    const raw = item.json.output.replace(/```json|```/g, '').trim();\n    parsed = JSON.parse(raw);\n  } catch(e) {\n    continue;\n  }\n  const cves = parsed.cves || [];\n  const excluded = parsed.excluded || [];\n  const os = parsed.host_os ? ` (${parsed.host_os})` : '';\n\n  report += `## ${parsed.service} \u2014 ${parsed.ip}:${parsed.port}${os}\\n\\n`;\n\n  if (cves.length > 0) {\n    report += `| CVE ID | CVSS | Priority | Summary |\\n`;\n    report += `|--------|------|----------|---------|\\n`;\n    for (const cve of cves) {\n      report += `| ${cve.id} | ${cve.cvss} | ${cve.priority} | ${cve.summary} |\\n`;\n    }\n    report += `\\n### Remediation Steps\\n`;\n    for (const cve of cves) {\n      report += `- **${cve.id}:** ${cve.remediation}\\n`;\n    }\n  } else {\n    report += `No High or Critical CVEs apply to this host's OS.\\n`;\n  }\n\n  if (excluded.length > 0) {\n    report += `\\n### Not applicable on this platform\\n`;\n    for (const cve of excluded) {\n      report += `- **${cve.id}** (CVSS ${cve.cvss}): ${cve.platform_note || 'affects another OS'}\\n`;\n    }\n  }\n  report += `\\n---\\n\\n`;\n}\n\nreturn [{ json: { report, generatedAt: new Date().toISOString() } }];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -179,6 +179,38 @@
       ],
       "id": "e800919f-1654-4da0-907c-a2be2ef1df19",
       "name": "CVETriage - Severity Filter"
+    },
+    {
+      "parameters": {
+        "jsCode": "// CVETriage - Critical Alert\n// Reads the Severity Filter output (item.json.output = JSON string per service) and\n// collects only CVEs with CVSS >= 9.0 (Critical). Builds a Slack message and emits\n// ONE item when at least one Critical is found; emits nothing otherwise, so the\n// Slack Alert node downstream does not fire on quiet days.\nconst CRITICAL = 9.0;\n\nconst findings = [];\nfor (const item of $input.all()) {\n  let parsed;\n  try {\n    parsed = JSON.parse(String(item.json.output).replace(/```json|```/g, '').trim());\n  } catch (e) {\n    continue; // skip unparseable, same as the Report Builder\n  }\n  const host = `${parsed.service || '?'} ${parsed.ip || '?'}:${parsed.port || '?'}`;\n  for (const c of (parsed.cves || [])) {\n    if (Number(c.cvss) >= CRITICAL) {\n      findings.push({ host, id: c.id, cvss: c.cvss, summary: c.summary || '' });\n    }\n  }\n}\n\nif (findings.length === 0) return []; // no Criticals -> no Slack alert\n\nfindings.sort((a, b) => Number(b.cvss) - Number(a.cvss));\nconst lines = findings.map(f => `\u2022 *${f.id}* (CVSS ${f.cvss}) \u2014 ${f.host}\\n   ${f.summary}`);\nconst text =\n  `:rotating_light: *CVETriage: ${findings.length} Critical CVE${findings.length > 1 ? 's' : ''} found* (CVSS >= ${CRITICAL.toFixed(1)})\\n` +\n  `_Scan ${new Date().toISOString()}_\\n\\n` +\n  lines.join('\\n') +\n  `\\n\\nFull report saved to the daily CVETriage report.`;\n\nreturn [{ json: { text } }];\n"
+      },
+      "id": "c988d988-14eb-41c8-bce4-ee582b7bcb44",
+      "name": "CVETriage - Critical Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1600,
+        -1400
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_WEBHOOK_URL }}",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "7190261d-a5c1-4488-97fa-7b5eb39a2a3b",
+      "name": "CVETriage - Slack Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -1424,
+        -1400
+      ]
     }
   ],
   "pinData": {},
@@ -294,6 +326,22 @@
         [
           {
             "node": "CVETriage - Report Builder",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "CVETriage - Critical Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CVETriage - Critical Alert": {
+      "main": [
+        [
+          {
+            "node": "CVETriage - Slack Alert",
             "type": "main",
             "index": 0
           }
