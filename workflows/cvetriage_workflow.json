@@ -258,7 +258,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "https://localhost:9200/_bulk",
+        "url": "https://localhost:9200/_bulk?refresh=wait_for",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpBasicAuth",
         "sendBody": true,

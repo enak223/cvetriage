@@ -42,6 +42,11 @@ curl -sk -u admin:<INDEXER_PASSWORD> -X PUT "https://localhost:9200/cvetriage-fi
 **4) Populate** — run a triage (scheduled, or trigger the Wazuh webhook). Each High/Critical finding
 becomes a `cvetriage-findings` document; the dashboard's default window is the last 90 days.
 
+> **Near-real-time note.** OpenSearch buffers new docs and only makes them searchable on the next
+> refresh (default 1s), so a `_count` immediately after a write can read 0. The `OpenSearch Index`
+> node appends `?refresh=wait_for` to the `_bulk` URL so each run's findings are searchable the
+> moment it finishes. To check manually, `POST /cvetriage-findings/_refresh` first.
+
 ## Fields indexed per finding
 `@timestamp`, `cve_id`, `cvss`, `severity` (High/Critical), `priority`, `host`, `host_os`,
 `service`, `port`, `cvss_vector`, `summary`, `source` (`scheduled` or `wazuh`).
