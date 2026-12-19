@@ -22,7 +22,7 @@
     },
     {
       "parameters": {
-        "command": "nmap -n -sV -sC -oX /tmp/cvetriage_scan.xml 192.168.248.0/24 && cat /tmp/cvetriage_scan.xml"
+        "command": "=nmap -n -sV -sC -oX /tmp/cvetriage_scan.xml {{ $json.target || '192.168.248.0/24' }} && cat /tmp/cvetriage_scan.xml"
       },
       "type": "n8n-nodes-base.ssh",
       "typeVersion": 1,
@@ -211,6 +211,36 @@
         -1424,
         -1400
       ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "cvetriage-wazuh",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "e9b5feea-8a99-412b-b392-fd63195e991b",
+      "name": "CVETriage - Wazuh Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1760,
+        -1320
+      ],
+      "webhookId": "e0ccf7b9-1656-4b47-afb2-2e4a1ec4ed7e"
+    },
+    {
+      "parameters": {
+        "jsCode": "// CVETriage - Wazuh Target\n// Receives a Wazuh high-severity alert (POSTed by the custom-cvetriage integration)\n// and derives the host to re-triage: prefer the agent's IP, else the alert source IP.\nconst a = items[0].json.body || items[0].json;   // n8n wraps the POST body under .body\nconst agentIp = a && a.agent && a.agent.ip;\nconst srcIp = a && a.data && a.data.srcip;\nconst isReal = ip => typeof ip === 'string' && /^(10\\.|192\\.168\\.|172\\.(1[6-9]|2\\d|3[01])\\.)/.test(ip);\nconst target = isReal(agentIp) ? agentIp : (isReal(srcIp) ? srcIp : null);\nif (!target) {\n  throw new Error('CVETriage Wazuh trigger: no usable host IP in alert (agent.ip=' + agentIp + ', data.srcip=' + srcIp + ')');\n}\nreturn [{ json: {\n  target,\n  source: 'wazuh',\n  trigger_rule_id: a && a.rule && a.rule.id,\n  trigger_rule_level: a && a.rule && a.rule.level,\n  trigger_rule_desc: a && a.rule && a.rule.description,\n  trigger_agent: a && a.agent && a.agent.name,\n} }];\n"
+      },
+      "id": "32697ae8-b007-4a91-8357-3d4db0f9197a",
+      "name": "CVETriage - Wazuh Target",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1552,
+        -1320
+      ]
     }
   ],
   "pinData": {},
@@ -342,6 +372,28 @@
         [
           {
             "node": "CVETriage - Slack Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CVETriage - Wazuh Webhook": {
+      "main": [
+        [
+          {
+            "node": "CVETriage - Wazuh Target",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CVETriage - Wazuh Target": {
+      "main": [
+        [
+          {
+            "node": "CVETriage - Nmap Scan",
             "type": "main",
             "index": 0
           }

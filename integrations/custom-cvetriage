@@ -1,0 +1,20 @@
+#!/bin/sh
+# Wazuh custom-integration wrapper for CVETriage. Runs custom-cvetriage.py with the
+# embedded Wazuh python when invoked from /var/ossec/integrations, else system python3.
+WPYTHON_BIN="framework/python/bin/python3"
+SCRIPT_PATH_NAME="$0"
+DIR_NAME="$(cd "$(dirname "${SCRIPT_PATH_NAME}")"; pwd -P)"
+SCRIPT_NAME="$(basename "${SCRIPT_PATH_NAME}")"
+
+case "${DIR_NAME}" in
+    */active-response/bin | */wodles*)
+        if [ -z "${WAZUH_PATH}" ]; then WAZUH_PATH="$(cd "${DIR_NAME}/../.."; pwd)"; fi
+        PYTHON_BIN="python3" ;;
+    */integrations)
+        if [ -z "${WAZUH_PATH}" ]; then WAZUH_PATH="$(cd "${DIR_NAME}/.."; pwd)"; fi
+        PYTHON_BIN="${WAZUH_PATH}/${WPYTHON_BIN}" ;;
+    *)
+        PYTHON_BIN="python3" ;;
+esac
+
+"${PYTHON_BIN}" "${DIR_NAME}/${SCRIPT_NAME}.py" "$@"
