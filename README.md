@@ -78,7 +78,7 @@ Schedule Trigger (19:00 daily, America/New_York)
 | **CVE Database** | NVD API v2.0 | CVE lookup, CVSS scoring, CPE matching |
 | **AI Triage** | Claude Sonnet 4.6 (`claude-sonnet-4-6`) | CVE prioritization, remediation recommendations |
 | **Orchestration** | n8n (self-hosted) | Pipeline scheduling, node chaining, loop logic |
-| **SIEM** | Wazuh 4.x | Agent telemetry, alert correlation (future integration) |
+| **SIEM** | Wazuh 4.x | Agent telemetry; high-severity alerts trigger a targeted triage ([integration](integrations/README.md)) |
 | **Scanner Host** | Kali Linux | Nmap execution via SSH |
 | **Report Storage** | ubuntuai host | Markdown report delivery via SSH (write-only forced-command key) |
 | **Host OS** | Ubuntu 22.04 | Primary n8n orchestration host |
@@ -343,7 +343,7 @@ sudo systemctl start ssh
 | v1.1 | Schedule pinned to America/New_York and moved to 19:00 (host sleeps overnight; 02:00 runs never fired) | ✅ Complete |
 | v1.1 | Windows 11 and Ubuntu web server in scan scope (already inside 192.168.248.0/24; confirmed 2026-12-03) | ✅ Complete |
 | v1.1 | Platform-aware matching (no Linux-only CVEs on Windows hosts) | ✅ Complete |
-| v1.2 | Integrate Wazuh alerts as a second CVE trigger source | 🔲 Future |
+| v1.2 | Integrate Wazuh alerts as a second CVE trigger source | ✅ Complete — high-sev alert → targeted host triage ([integrations/](integrations/README.md)) |
 | v1.2 | Slack notification (incoming webhook) on Critical findings (CVSS ≥ 9.0) | ✅ Complete |
 | v1.2 | Email notification on Critical findings | 🔲 Future |
 | v1.3 | CVSS vector string parsed into plain-English attack-vector context per CVE (AV/AC/PR/UI/Scope/CIA; CVSS v3.0/3.1/4.0/2.0) | ✅ Complete |
