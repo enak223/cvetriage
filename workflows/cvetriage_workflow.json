@@ -241,6 +241,42 @@
         -1552,
         -1320
       ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// CVETriage - Index Payload\n// Flattens the per-service High/Critical findings (Severity Filter output) into one\n// OpenSearch _bulk payload, one document per CVE, for the cvetriage-findings index.\n// This is the timestamped history the trend dashboard reads.\nconst INDEX = 'cvetriage-findings';\nconst now = new Date().toISOString();\n\nfunction sev(score) {\n  const s = Number(score);\n  if (s >= 9.0) return 'Critical';\n  if (s >= 7.0) return 'High';\n  if (s >= 4.0) return 'Medium';\n  return 'Low';\n}\n\nconst lines = [];\nfor (const item of $input.all()) {\n  let parsed;\n  try { parsed = JSON.parse(String(item.json.output).replace(/```json|```/g, '').trim()); }\n  catch (e) { continue; }\n  const host = parsed.ip || 'unknown';\n  const service = parsed.service || 'unknown';\n  const port = Number(parsed.port) || null;\n  const hostOs = parsed.host_os || 'unknown';\n  for (const cve of (parsed.cves || [])) {\n    const doc = {\n      '@timestamp': now,\n      cve_id: cve.id,\n      cvss: Number(cve.cvss),\n      severity: sev(cve.cvss),\n      priority: cve.priority || null,\n      host: host,\n      host_os: hostOs,\n      service: service,\n      port: port,\n      cvss_vector: cve.cvss_vector || null,\n      summary: cve.summary || null,\n      source: item.json.source || 'scheduled',\n    };\n    // Deterministic _id keeps one run idempotent; a new run (new timestamp) adds history.\n    const id = now + '|' + host + '|' + service + '|' + cve.id;\n    lines.push(JSON.stringify({ index: { _index: INDEX, _id: id } }));\n    lines.push(JSON.stringify(doc));\n  }\n}\nif (lines.length === 0) return [];\n// OpenSearch _bulk requires a trailing newline.\nreturn [{ json: { bulkBody: lines.join('\\n') + '\\n', docs: lines.length / 2, index: INDEX } }];\n"
+      },
+      "id": "17dd9adb-22ef-4e2a-a34a-df38391f6e93",
+      "name": "CVETriage - Index Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1600,
+        -1180
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://localhost:9200/_bulk?refresh=wait_for",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/x-ndjson",
+        "body": "={{ $json.bulkBody }}",
+        "options": {
+          "allowUnauthorizedCerts": true
+        }
+      },
+      "id": "b0320e23-bd9c-41ba-b08c-cfec1d956fe0",
+      "name": "CVETriage - OpenSearch Index",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -1424,
+        -1180
+      ]
     }
   ],
   "pinData": {},
@@ -363,6 +399,11 @@
             "node": "CVETriage - Critical Alert",
             "type": "main",
             "index": 0
+          },
+          {
+            "node": "CVETriage - Index Payload",
+            "type": "main",
+            "index": 0
           }
         ]
       ]
@@ -394,6 +435,17 @@
         [
           {
             "node": "CVETriage - Nmap Scan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CVETriage - Index Payload": {
+      "main": [
+        [
+          {
+            "node": "CVETriage - OpenSearch Index",
             "type": "main",
             "index": 0
           }

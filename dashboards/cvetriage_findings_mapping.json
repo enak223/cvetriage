@@ -1,0 +1,18 @@
+{
+  "mappings": {
+    "properties": {
+      "@timestamp":  { "type": "date" },
+      "cve_id":      { "type": "keyword" },
+      "cvss":        { "type": "float" },
+      "severity":    { "type": "keyword" },
+      "priority":    { "type": "keyword" },
+      "host":        { "type": "keyword" },
+      "host_os":     { "type": "keyword" },
+      "service":     { "type": "keyword" },
+      "port":        { "type": "integer" },
+      "cvss_vector": { "type": "keyword" },
+      "summary":     { "type": "text" },
+      "source":      { "type": "keyword" }
+    }
+  }
+}
